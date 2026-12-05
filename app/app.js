@@ -20,14 +20,50 @@ function button(label, action, cls) {
 }
 const mockAccount = window.minhaTVMockAccount;
 const previewAccount = window.minhaTVPreviewAccount;
-const pageSize = 6, storageKey = mockAccount ? 'minhatv.demo.account' : 'minhatv.account';
+const batchSize = 20, storageKey = mockAccount ? 'minhatv.demo.account' : 'minhatv.account';
 function serverFor(a) {
   return mockAccount && new URL(a.server).origin === new URL(mockAccount.server).origin
     ? location.origin : a.server;
 }
-let account, channels = [], categories = [], selected = '', page = 0, filtered = [];
+let account, channels = [], categories = [], selected = '', filtered = [], rendered = 0;
 let generation = 0, requestId = 0, savedFocus, onBack, video, mediaTimer;
-let cache = new Map(), visible = [];
+let cache = new Map();
+let favorites = new Set();
+let mosaic = localStorage.getItem('minhatv.layout') !== 'guide';
+function favoritesKey() {
+  return 'minhatv.favorites.' + JSON.stringify([new URL(account.server).href, account.user]);
+}
+function drawFavorites() {
+  const strip = $('favorites');
+  favoriteObserver.disconnect();
+  for (const node of strip.children) visible.delete(rowData.get(node));
+  strip.replaceChildren();
+  for (const channel of channels) {
+    if (!favorites.has(String(channel.stream_id))) continue;
+    const tile = el('div',null,'favorite-tile');
+    const row = {channel,cards:tile,favorite:true};
+    rowData.set(tile,row);
+    strip.append(tile);
+    paint(row,cache.get(channel.stream_id) || {status:'loading',events:[]});
+    favoriteObserver.observe(tile);
+  }
+  if (!strip.firstChild) strip.append(el('small','Use a estrela ao lado de um canal para adicioná-lo.'));
+}
+const visible = new Set();
+const rowData = new WeakMap();
+function observeRows(entries) {
+  for (const entry of entries) {
+    const row = rowData.get(entry.target);
+    if (entry.isIntersecting && entry.target.isConnected && !$('guide').hidden) {
+      visible.add(row);
+      loadEPG(row);
+    } else {
+      visible.delete(row);
+    }
+  }
+}
+const rowObserver = new IntersectionObserver(observeRows, {root:$('rows')});
+const favoriteObserver = new IntersectionObserver(observeRows, {root:$('favorites')});
 const time = ms => new Date(ms).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
 function clearOverlay() {
   if (video) {
@@ -115,8 +151,12 @@ async function sync(a, connecting=false) {
     if (id !== requestId) return;
     localStorage.setItem(storageKey,JSON.stringify(a));
     account=a; categories=cats; channels=list.filter(c => c && c.stream_id != null);
-    generation++; cache=new Map(); selected=''; page=0;
+    try { favorites=new Set(JSON.parse(localStorage.getItem(favoritesKey())) || []); }
+    catch { favorites=new Set(); }
+    drawFavorites();
+    generation++; cache=new Map(); selected='';
     $('guide').hidden=false;
+    $('settings').hidden=false;
     drawCategories(); drawRows(); closeOverlay(); $('cats').firstChild.focus();
   } catch(err) {
     if (id !== requestId) return;
@@ -129,8 +169,9 @@ async function sync(a, connecting=false) {
 function settings() {
   const box=panel('Minha conta',closeOverlay);
   box.append(button('Sincronizar canais',()=>sync(account)),button('Trocar de conta',login),button('Desconectar',()=>{
-    localStorage.removeItem(storageKey); account=null; generation++; cache.clear(); channels=[]; visible=[];
-    $('rows').replaceChildren(); $('guide').hidden=true; login();
+    localStorage.removeItem(storageKey); account=null; generation++; cache.clear(); channels=[];
+    rowObserver.disconnect(); favoriteObserver.disconnect(); visible.clear();
+    $('rows').replaceChildren(); $('guide').hidden=true; $('settings').hidden=true; login();
   }),button('Sair do aplicativo',quit),button('Voltar',closeOverlay));
   box.querySelector('button').focus();
 }
@@ -139,7 +180,7 @@ function drawCategories() {
   for (const c of [{category_id:'',category_name:'Todos'},...categories]) {
     const key=String(c.category_id);
     const b=button(c.category_name,()=>{
-      selected=key; page=0; drawCategories(); drawRows(); $('cats').querySelector('.active').focus();
+      selected=key; drawCategories(); drawRows(); $('cats').querySelector('.active').focus();
     },key===selected?'active':'');
     b.setAttribute('aria-pressed', String(key===selected)); $('cats').append(b);
   }
@@ -179,57 +220,102 @@ async function loadEPG(row) {
       item.status='ready'; item.until=Date.now()+300000;
     } catch { item.status='error'; item.until=Date.now()+60000; }
   }
-  if (epoch===generation) visible.filter(r=>r.channel.stream_id===id).forEach(r=>paint(r,item));
+  if (epoch===generation) {
+    for (const candidate of visible) {
+      if (candidate.channel.stream_id===id) paint(candidate,item);
+    }
+  }
 }
 function paint(row,item) {
   const now=Date.now(), current=item.events.find(e=>e.start<=now && now<e.end);
-  const events=[current,...item.events.filter(e=>e.start>now)];
+  const compact=row.favorite || mosaic;
+  const events=compact ? [current] : [current,...item.events.filter(e=>e.start>now)];
   const signature=JSON.stringify([item.status,events]);
   if (row.signature!==signature) {
     const index=Array.from(row.cards.children).indexOf(document.activeElement);
     row.signature=signature; row.cards.replaceChildren();
     events.forEach((e,i)=>{
-      const title=(e && e.title) || ({error:'Falha ao consultar o guia',loading:'Carregando programação…'}[item.status] || 'Programação indisponível');
+      const title=e ? e.title : row.channel.name;
+      const status={error:'Falha ao consultar o guia',loading:'Carregando programação…'}[item.status] || 'Programação indisponível';
       const card=button('',()=>{
         if (!i) return play(row.channel);
         const box=panel(e.title,closeOverlay);
         box.append(el('p',new Date(e.start).toLocaleDateString('pt-BR')+' · '+time(e.start)+' – '+time(e.end)),el('p',e.desc),button('Voltar',closeOverlay));
         box.lastChild.focus();
       },'card');
-      card.append(el('small',i?'A seguir':'Agora'),el('b',title),el('small',e ? time(e.start)+' – '+time(e.end) : 'Assistir ao canal'));
+      if (compact) {
+        const identity = el('span',null,'favorite-identity');
+        if (/^https?:\/\//i.test(row.channel.stream_icon || '')) {
+          const logo = el('img');
+          logo.alt = '';
+          logo.onerror = () => logo.remove();
+          logo.src = row.channel.stream_icon;
+          identity.append(logo);
+        }
+        identity.append(el('strong',row.channel.name));
+        card.append(identity);
+      }
+      card.append(el('small',e ? (i?'A seguir':'Agora') : status),el('b',title),el('small',e ? time(e.start)+' – '+time(e.end) : 'Assistir ao canal'));
       if (!i && e) {const bar=el('div',null,'bar'); bar.append(el('i')); card.append(bar);}
       row.cards.append(card);
     });
-    if(item.status==='error') row.cards.append(button('Tentar novamente',()=>{cache.delete(row.channel.stream_id);loadEPG(row);},'card'));
+    if(item.status==='error' && !compact) row.cards.append(button('Tentar novamente',()=>{cache.delete(row.channel.stream_id);loadEPG(row);},'card'));
     if(index>=0) row.cards.children[Math.min(index,row.cards.children.length-1)].focus();
   }
   const bar=row.cards.querySelector('.bar i');
   if(bar && current) bar.style.width=(100*(now-current.start)/(current.end-current.start))+'%';
 }
 function drawRows() {
-  $('rows').replaceChildren(); visible=[];
-  filtered.slice(page*pageSize,(page+1)*pageSize).forEach(channel=>{
+  $('rows').classList.toggle('mosaic',mosaic);
+  $('layout').textContent=mosaic?'Ver guia':'Ver mosaico';
+  rowObserver.disconnect();
+  for (const row of visible) if (!row.favorite) visible.delete(row);
+  $('rows').replaceChildren();
+  $('rows').scrollTop = 0;
+  rendered = 0;
+  if (!filtered.length) $('rows').append(el('p','Nenhum canal nesta categoria.'));
+  appendRows();
+}
+function appendRows() {
+  const batch = filtered.slice(rendered,rendered+batchSize);
+  rendered += batch.length;
+  batch.forEach(channel=>{
     const line=el('div',null,'row'), logo=button(channel.name,()=>play(channel),'logo'), cards=el('div',null,'cards');
     logo.setAttribute('aria-label','Assistir '+channel.name);
     if (/^https?:\/\//i.test(channel.stream_icon||'')) {
       const img=el('img'); img.alt=channel.name; img.onerror=()=>logo.replaceChildren(channel.name); img.src=channel.stream_icon; logo.replaceChildren(img);
     }
-    line.append(logo,cards); $('rows').append(line);
-    const row={channel,cards}; visible.push(row);
-    paint(row,{status:'loading',events:[]}); loadEPG(row);
+    const controls=el('div',null,'channel-controls');
+    const id=String(channel.stream_id);
+    const star=button('',()=>{
+      if (favorites.has(id)) favorites.delete(id); else favorites.add(id);
+      localStorage.setItem(favoritesKey(),JSON.stringify([...favorites]));
+      updateStar();
+      drawFavorites();
+    },'favorite-toggle');
+    function updateStar() {
+      const saved=favorites.has(id);
+      star.textContent=saved?'★':'☆';
+      star.setAttribute('aria-pressed',String(saved));
+      star.setAttribute('aria-label',(saved?'Remover dos favoritos: ':'Adicionar aos favoritos: ')+channel.name);
+    }
+    updateStar();
+    if (mosaic) line.append(cards,star);
+    else {
+      controls.append(logo,star);
+      line.append(controls,cards);
+    }
+    $('rows').append(line);
+    const row={channel,cards};
+    rowData.set(line,row);
+    paint(row,cache.get(channel.stream_id) || {status:'loading',events:[]});
+    rowObserver.observe(line);
   });
-  if(!visible.length) $('rows').append(el('p','Nenhum canal nesta categoria.'));
-  $('prev').disabled=!page; $('next').disabled=(page+1)*pageSize>=filtered.length;
-  $('count').textContent=filtered.length ? (page*pageSize+1)+'–'+Math.min(filtered.length,(page+1)*pageSize)+' de '+filtered.length+' canais' : '0 canais';
 }
-function movePage(delta, last=false, col=0) {
-  const target=page+delta;
-  if(target<0 || target*pageSize>=filtered.length) return false;
-  page=target; drawRows();
-  const row=visible[last?visible.length-1:0];
-  const buttons=row.cards.parentNode.querySelectorAll('button'); buttons[Math.min(col,buttons.length-1)].focus();
-  return true;
-}
+$('rows').addEventListener('scroll',()=>{
+  const rows=$('rows');
+  if (rendered < filtered.length && rows.scrollHeight-rows.scrollTop < rows.clientHeight*2) appendRows();
+});
 function play(c) {
   openOverlay(closeOverlay);
   const media=el('video'); video=media;
@@ -249,8 +335,11 @@ function play(c) {
   media.play().catch(fail);
 }
 $('settings').onclick=settings;
-$('prev').onclick=()=>movePage(-1);
-$('next').onclick=()=>movePage(1);
+$('layout').onclick=()=>{
+  mosaic=!mosaic;
+  localStorage.setItem('minhatv.layout',mosaic?'mosaic':'guide');
+  drawRows();
+};
 document.addEventListener('keydown',e=>{
   const active=document.activeElement, overlay=!$('overlay').hidden;
   if (e.keyCode===461 || e.key==='Escape' || (e.key==='Backspace' && active.tagName!=='INPUT')) {
@@ -267,24 +356,43 @@ document.addEventListener('keydown',e=>{
     const controls=Array.from($('overlay').querySelectorAll('button,input'));
     focusIfPresent(controls[controls.indexOf(active)+step]); return;
   }
-  const row=active.closest('.row'), nav=$('cats'), cat=nav.contains(active), rows=Array.from($('rows').children);
+  const row=active.closest('.row'), nav=$('cats'), cat=nav.contains(active);
+  const strip=$('favorites'), inFavorites=strip.contains(active);
+  if (row && mosaic) {
+    if (horizontal && ((step>0 && active.matches('.card')) || (step<0 && active.matches('.favorite-toggle')))) {
+      row.querySelector(step>0 ? '.favorite-toggle' : '.card').focus();
+      return;
+    }
+    const rows=$('rows');
+    const index=Array.from(rows.children).indexOf(row);
+    const offset=horizontal ? step : step*4;
+    const next=index+offset;
+    if (horizontal && Math.floor(index/4)!==Math.floor(next/4)) return;
+    if (next>=rendered && rendered<filtered.length) appendRows();
+    if (rows.children[next]) rows.children[next].querySelector('.card').focus();
+    else if (next<0) nav.querySelector('.active').focus();
+    return;
+  }
   if(horizontal){
-    const group=row || (cat ? nav : active.parentNode);
+    const group=row || (cat ? nav : inFavorites ? strip : active.parentNode);
     const controls=Array.from(group.querySelectorAll('button:not(:disabled)'));
     focusIfPresent(controls[controls.indexOf(active)+step]); return;
   }
   if(row){
-    const ri=rows.indexOf(row), col=Array.from(row.querySelectorAll('button')).indexOf(active);
-    const neighbor=rows[ri+step];
+    const col=Array.from(row.querySelectorAll('button')).indexOf(active);
+    if(step>0 && !row.nextElementSibling && rendered<filtered.length) appendRows();
+    const neighbor=step>0 ? row.nextElementSibling : row.previousElementSibling;
     if(neighbor){const options=neighbor.querySelectorAll('button');options[Math.min(col,options.length-1)].focus();}
-    else if(!movePage(step,step<0,col)) {
-      if(step<0) nav.querySelector('.active').focus();
-      else focusIfPresent($('guide').querySelector('footer button:not(:disabled)'));
-    }
+    else if(step<0) nav.querySelector('.active').focus();
   } else if(cat) {
-    if(step<0) $('settings').focus(); else focusIfPresent($('rows').querySelector('button'));
-  } else if(active===$('settings')) nav.querySelector('.active').focus();
-  else if(step<0) focusIfPresent(visible.length && visible[visible.length-1].cards.firstChild);
+    if(step<0) $('layout').focus(); else focusIfPresent($('rows').querySelector('button'));
+  } else if(active===$('layout')) {
+    (step<0 ? (strip.querySelector('button') || $('settings')) : nav.querySelector('.active')).focus();
+  } else if(inFavorites) {
+    (step<0 ? $('settings') : $('layout')).focus();
+  } else if(active===$('settings') && step>0) {
+    (strip.querySelector('button') || $('layout')).focus();
+  }
 });
 function tick(){
   $('clock').textContent=time(Date.now());
