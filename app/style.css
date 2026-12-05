@@ -30,3 +30,19 @@ header,.heading,nav{flex-shrink:0}
 .mosaic .row .card b{font-size:1.15vw}
 .mosaic .favorite-toggle{position:absolute;top:.6vh;right:.4vw}
 .mosaic>p{grid-column:1/-1}
+#settings{display:grid;place-items:center;width:3vw;height:3vw;padding:0}
+.user-icon{position:relative;width:1.45vw;height:1.45vw}
+.user-icon::before,.user-icon::after{content:"";position:absolute;left:50%;transform:translateX(-50%);border:2px solid currentColor}
+.user-icon::before{top:0;width:34%;height:34%;border-radius:50%}
+.user-icon::after{bottom:0;width:75%;height:34%;border-radius:1em 1em .25em .25em}
+.playerbar{left:3.8vw;right:3.8vw;padding:1.15vw 1.5vw;background:#191920f2}
+.playerbar h2{margin:0 0 .6vh;font-size:1.7vw}
+.playerbar p{margin:.35vh 0;color:#e3def0;font-size:1.15vw}
+.player-actions{display:flex;flex-wrap:wrap;gap:.55vw;margin-top:1vh}
+.playerbar button{margin:0;font-size:1.05vw}
+.player-channel{display:flex;align-items:center;gap:.7vw;margin-bottom:.6vh}
+.player-channel h2{margin:0}
+.player-channel img{width:3vw;height:3.5vh;object-fit:contain}
+.mosaic .favorite-identity{flex:1 0 auto;padding-inline:1.4vw}
+.favorite-identity strong{min-width:0;overflow-wrap:anywhere;line-height:1.25}
+.card>small,.card>b,.card>.bar{flex-shrink:0}

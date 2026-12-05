@@ -27,6 +27,8 @@ function serverFor(a) {
 }
 let account, channels = [], categories = [], selected = '', filtered = [], rendered = 0;
 let generation = 0, requestId = 0, savedFocus, onBack, video, mediaTimer;
+let playerGuide;
+let playerPanelTimer;
 let cache = new Map();
 let favorites = new Set();
 let mosaic = localStorage.getItem('minhatv.layout') !== 'guide';
@@ -66,6 +68,8 @@ const rowObserver = new IntersectionObserver(observeRows, {root:$('rows')});
 const favoriteObserver = new IntersectionObserver(observeRows, {root:$('favorites')});
 const time = ms => new Date(ms).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
 function clearOverlay() {
+  playerGuide = null;
+  clearTimeout(playerPanelTimer);
   if (video) {
     video.onerror = null;
     video.pause();
@@ -255,7 +259,9 @@ function paint(row,item) {
         identity.append(el('strong',row.channel.name));
         card.append(identity);
       }
-      card.append(el('small',e ? (i?'A seguir':'Agora') : status),el('b',title),el('small',e ? time(e.start)+' – '+time(e.end) : 'Assistir ao canal'));
+      card.append(el('small',e ? (i?'A seguir':'Agora') : status));
+      if (e || !compact) card.append(el('b',title));
+      card.append(el('small',e ? time(e.start)+' – '+time(e.end) : 'Assistir ao canal'));
       if (!i && e) {const bar=el('div',null,'bar'); bar.append(el('i')); card.append(bar);}
       row.cards.append(card);
     });
@@ -293,6 +299,8 @@ function appendRows() {
       updateStar();
       drawFavorites();
     },'favorite-toggle');
+    star.dataset.channel=id;
+    star.updateFavorite=updateStar;
     function updateStar() {
       const saved=favorites.has(id);
       star.textContent=saved?'★':'☆';
@@ -316,19 +324,78 @@ $('rows').addEventListener('scroll',()=>{
   const rows=$('rows');
   if (rendered < filtered.length && rows.scrollHeight-rows.scrollTop < rows.clientHeight*2) appendRows();
 });
-function play(c) {
+function refreshPlayerGuide(guide) {
+  const {channel,now,next}=guide;
+  loadEPG({channel});
+  const entry=cache.get(channel.stream_id);
+  const timeNow=Date.now();
+  const current=entry.events.find(event=>event.start<=timeNow && timeNow<event.end);
+  const upcoming=entry.events.find(event=>event.start>timeNow);
+  const fallback={loading:'Carregando programação…',error:'Falha ao consultar o guia'}[entry.status] || 'Programação indisponível';
+  for (const [label,event,field] of [['Agora',current,now],['A seguir',upcoming,next]]) {
+    field.textContent=event ? label+' · '+time(event.start)+' – '+time(event.end)+' · '+event.title : label+' · '+fallback;
+  }
+}
+function schedulePanelHide(panel) {
+  clearTimeout(playerPanelTimer);
+  playerPanelTimer = setTimeout(()=>{panel.hidden=true;},5000);
+}
+function play(c, lineup = filtered.includes(c) ? filtered : channels, focusIndex = 4) {
   openOverlay(closeOverlay);
   const media=el('video'); video=media;
-  const bar=el('div',c.name,'playerbar'), back=button('Voltar ao guia',closeOverlay);
-  bar.append(back); $('overlay').append(media,bar); back.focus();
+  const bar=el('section',null,'playerbar'), actions=el('div',null,'player-actions');
+  const now=el('p'), next=el('p');
+  const index=lineup.indexOf(c);
+  const previous=button('‹ Canal anterior',()=>play(lineup[index-1],lineup,0));
+  const following=button('Próximo canal ›',()=>play(lineup[index+1],lineup,1));
+  previous.disabled=index<=0;
+  following.disabled=index>=lineup.length-1;
+  const id=String(c.stream_id);
+  const favorite=button('',()=>{
+    if (favorites.has(id)) favorites.delete(id); else favorites.add(id);
+    localStorage.setItem(favoritesKey(),JSON.stringify([...favorites]));
+    updateFavorite();
+    drawFavorites();
+    $('rows').querySelectorAll('.favorite-toggle').forEach(star=>{
+      if (star.dataset.channel===id) star.updateFavorite();
+    });
+  });
+  function updateFavorite() {
+    const saved=favorites.has(id);
+    favorite.textContent=saved?'★ Remover dos favoritos':'☆ Favoritar';
+    favorite.setAttribute('aria-pressed',String(saved));
+  }
+  updateFavorite();
+  const hide=button('Ocultar painel',()=>{bar.hidden=true;});
+  const back=button('Voltar ao guia',closeOverlay);
+  actions.append(previous,following,favorite,hide,back);
+  const heading=el('div',null,'player-channel');
+  if (/^https?:\/\//i.test(c.stream_icon || '')) {
+    const logo=el('img');
+    logo.alt='';
+    logo.onerror=()=>logo.remove();
+    logo.src=c.stream_icon;
+    heading.append(logo);
+  }
+  heading.append(el('h2',c.name));
+  bar.append(heading,now,next,actions);
+  $('overlay').append(media,bar);
+  bar.addEventListener('pointermove',()=>schedulePanelHide(bar));
+  bar.addEventListener('click',()=>{
+    if (bar.isConnected && !bar.hidden) schedulePanelHide(bar);
+  });
+  schedulePanelHide(bar);
+  (actions.children[focusIndex].disabled ? back : actions.children[focusIndex]).focus();
+  playerGuide={channel:c,now,next};
+  refreshPlayerGuide(playerGuide);
   const fail=()=>{
     if (video!==media) return;
     const box=panel('Não foi possível reproduzir o canal',closeOverlay);
-    box.append(el('p',c.name),button('Tentar novamente',()=>play(c)),button('Voltar ao guia',closeOverlay));
+    box.append(el('p',c.name),button('Tentar novamente',()=>play(c,lineup)),previous,following,favorite,back);
     box.querySelector('button').focus();
   };
   media.onerror=fail;
-  media.onplaying=()=>{clearTimeout(mediaTimer);mediaTimer=setTimeout(()=>{bar.hidden=true;},3200);};
+  media.onplaying=()=>clearTimeout(mediaTimer);
   mediaTimer=setTimeout(fail,20000);
   const path=[account.user,account.pass,String(c.stream_id)].map(encodeURIComponent).join('/');
   media.src=serverFor(account)+'/live/'+path+'.m3u8';
@@ -346,14 +413,20 @@ document.addEventListener('keydown',e=>{
     e.preventDefault(); if(overlay) onBack(); else settings(); return;
   }
   if(video && (e.key==='Enter' || e.key.startsWith('Arrow')) && $('overlay').lastChild.hidden){
-    e.preventDefault(); $('overlay').lastChild.hidden=false; $('overlay').querySelector('button').focus(); return;
+    e.preventDefault();
+    const panel=$('overlay').lastChild;
+    panel.hidden=false;
+    panel.querySelector('button:not(:disabled)').focus();
+    schedulePanelHide(panel);
+    return;
   }
+  if(video && ['Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) schedulePanelHide($('overlay').lastChild);
   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
   const horizontal=['ArrowLeft','ArrowRight'].includes(e.key), step=['ArrowRight','ArrowDown'].includes(e.key)?1:-1;
   if(overlay && active.tagName==='INPUT' && horizontal) return;
   e.preventDefault();
   if(overlay){
-    const controls=Array.from($('overlay').querySelectorAll('button,input'));
+    const controls=Array.from($('overlay').querySelectorAll('button:not(:disabled),input'));
     focusIfPresent(controls[controls.indexOf(active)+step]); return;
   }
   const row=active.closest('.row'), nav=$('cats'), cat=nav.contains(active);
@@ -397,6 +470,7 @@ document.addEventListener('keydown',e=>{
 function tick(){
   $('clock').textContent=time(Date.now());
   if(!$('guide').hidden && $('overlay').hidden) visible.forEach(row=>loadEPG(row));
+  if(playerGuide) refreshPlayerGuide(playerGuide);
 }
 setInterval(tick,1000); tick();
 try { account=JSON.parse(localStorage.getItem(storageKey)); } catch {}
