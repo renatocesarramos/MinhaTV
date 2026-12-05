@@ -1,2 +1,1 @@
-{"id":"br.minhatv.guia","version":"1.0.0","vendor":"Minha TV","requiredACG":[],"type":"web","main":"index.html","title":"Minha TV","icon":"icon.png","largeIcon":"largeIcon.png","resolution":"1920x1080","disableBackHistoryAPI":true}
-
+{"id":"br.minhatv.guia","version":"1.0.0","vendor":"Minha TV","requiredACG":[],"type":"web","main":"index.html","title":"Minha TV","icon":"icon-minha-tv.png","largeIcon":"icon-minha-tv-large.png","resolution":"1920x1080","disableBackHistoryAPI":true}
