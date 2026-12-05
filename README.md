@@ -28,8 +28,8 @@ O Developer Mode tem prazo de sessão. Use **EXTEND** antes do vencimento para c
 
 Informe a URL base do servidor Xtream Codes, incluindo a porta quando fornecida, o usuário e a senha. Os dados ficam no armazenamento local do app. Use **Minha conta → Desconectar** para apagá-los. Prefira HTTPS quando disponível.
 
-1. Conecte a conta e confirme que a grade abre em **Todos**. Feche e reabra o aplicativo para conferir o acesso salvo.
-2. Selecione uma categoria com **OK**. Use as setas para percorrer canais e programas. A seta para baixo na última linha avança para a página seguinte quando houver mais canais.
+1. Conecte a conta e confirme que a lista abre em **Todos**. Use **Ver guia** ou **Ver mosaico** para alternar a visualização. Marque a estrela de um canal para adicioná-lo à faixa de favoritos. Feche e reabra o aplicativo para conferir o acesso salvo.
+2. Selecione uma categoria com **OK**. Use as setas para percorrer canais e programas. A grade rola ao percorrer os canais com as setas. Mais canais aparecem conforme você desce.
 3. Pressione **OK** em **Agora** para assistir. Confira imagem e áudio. Use **Voltar** para retornar à mesma linha e pressione **OK** em um programa futuro para ver os detalhes.
 4. Caso a sincronização falhe, confira o endereço e a permissão de acesso direto à API pelo aplicativo. Para um erro de reprodução, verifique se a conta disponibiliza aquele canal em HLS e se o formato de áudio e vídeo é compatível com o modelo.
 
